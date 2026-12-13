@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="MCQ Snap" />
+    <meta name="theme-color" content="#05070a" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+    <link rel="apple-touch-icon" href="/static/icon.svg" />
+    <title>MCQ Snap</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <!-- PASSCODE LOCK SCREEN -->
+    <main id="lockView" class="lock-view" aria-label="Passcode unlock">
+      <div class="lock-card">
+        <div class="lock-badge">LOCKED</div>
+        <h1>MCQ Snap</h1>
+        <p class="lock-sub">Enter your static access passcode to continue.</p>
+        <form id="authForm" class="auth-form" autocomplete="off">
+          <input
+            id="tokenInput"
+            type="password"
+            inputmode="text"
+            placeholder="Passcode"
+            autocomplete="current-password"
+            required
+          />
+          <button id="unlockBtn" type="submit">Unlock</button>
+        </form>
+        <p id="authError" class="auth-error" role="alert"></p>
+      </div>
+    </main>
+
+    <!-- MAIN CAMERA + ANSWER VIEW -->
+    <main
+      id="cameraView"
+      class="camera-view hidden"
+      aria-label="Tap anywhere to capture question"
+    >
+      <video
+        id="cameraVideo"
+        class="camera-video"
+        autoplay
+        playsinline
+        muted
+      ></video>
+
+      <canvas id="freezeCanvas" class="freeze-canvas hidden"></canvas>
+      <div id="dimLayer" class="dim-layer"></div>
+      <div id="shutterFlash" class="shutter-flash"></div>
+
+      <!-- Subtle corner framing guides -->
+      <div class="frame-guides" aria-hidden="true">
+        <span class="corner tl"></span>
+        <span class="corner tr"></span>
+        <span class="corner bl"></span>
+        <span class="corner br"></span>
+      </div>
+
+      <!-- Top HUD (excluded from tap-to-capture) -->
+      <header class="top-bar" data-no-capture="true">
+        <div class="status-pill" id="statusPill">
+          <span class="status-dot ready" id="statusDot"></span>
+          <span id="statusText">Ready</span>
+        </div>
+
+        <div class="top-controls">
+          <button
+            type="button"
+            class="ctrl-btn"
+            id="zoomBtn"
+            title="Cycle camera zoom"
+          >
+            1x
+          </button>
+          <button
+            type="button"
+            class="ctrl-btn hidden"
+            id="lensBtn"
+            title="Switch rear lens"
+          >
+            Lens
+          </button>
+          <button
+            type="button"
+            class="ctrl-btn"
+            id="dimBtn"
+            title="Toggle dimmed preview"
+          >
+            Dim
+          </button>
+          <button
+            type="button"
+            class="ctrl-btn"
+            id="nativeCamBtn"
+            title="Use native iPhone camera"
+          >
+            Photo
+          </button>
+          <button
+            type="button"
+            class="ctrl-btn ctrl-lock"
+            id="lockBtn"
+            title="Lock app"
+          >
+            Lock
+          </button>
+        </div>
+      </header>
+
+      <!-- Camera unavailable fallback -->
+      <section
+        id="cameraFallback"
+        class="camera-fallback hidden"
+        data-no-capture="true"
+      >
+        <p id="cameraFallbackMsg">
+          Live camera preview is unavailable. Use the native camera button
+          below.
+        </p>
+        <div class="fallback-actions">
+          <button type="button" id="retryCamBtn" class="fallback-btn secondary">
+            Retry Live Camera
+          </button>
+          <button type="button" id="fallbackPhotoBtn" class="fallback-btn">
+            Take Photo
+          </button>
+        </div>
+      </section>
+
+      <!-- Processing Overlay -->
+      <section id="loadingOverlay" class="loading-overlay hidden">
+        <div class="loading-card">
+          <div class="spinner" aria-hidden="true"></div>
+          <div class="loading-label">Solving…</div>
+        </div>
+      </section>
+
+      <!-- HUGE Answer Overlay (tap anywhere outside × to capture next) -->
+      <section
+        id="answerOverlay"
+        class="answer-overlay hidden"
+        aria-live="assertive"
+      >
+        <div class="answer-card" id="answerCard">
+          <button
+            type="button"
+            id="clearAnswerBtn"
+            class="clear-btn"
+            data-no-capture="true"
+            aria-label="Clear answer to check framing"
+          >
+            ×
+          </button>
+          <div id="answerValue" class="answer-value">A</div>
+          <div id="answerMeta" class="answer-meta">Tap anywhere for next</div>
+        </div>
+      </section>
+
+      <!-- Bottom idle hint -->
+      <footer id="bottomHint" class="bottom-hint">
+        Tap anywhere to capture
+      </footer>
+
+      <!-- Hidden native iOS camera input (fallback / HDR mode) -->
+      <input
+        id="nativeFileInput"
+        type="file"
+        accept="image/*"
+        capture="environment"
+        hidden
+      />
+    </main>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>
