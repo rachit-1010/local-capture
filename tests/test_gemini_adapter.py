@@ -3,7 +3,11 @@ import unittest
 from types import SimpleNamespace
 
 from app.llm.base import LLMAllKeysExhaustedError
-from app.llm.gemini_adapter import GeminiMCQAdapter, normalize_mcq_answer
+from app.llm.gemini_adapter import (
+    GeminiMCQAdapter,
+    normalize_mcq_answer,
+    parse_mcq_response,
+)
 from app.llm.key_pool import APIKeyPool
 
 
@@ -51,6 +55,27 @@ class TestAnswerNormalization(unittest.TestCase):
         self.assertEqual(normalize_mcq_answer("B) Some option text"), "B")
         self.assertEqual(normalize_mcq_answer("2 4"), "2,4")
         self.assertEqual(normalize_mcq_answer(""), "?")
+
+    def test_structured_cot_and_unreadable_guard(self):
+        good = (
+            '{"readable": true, "question_summary": "Sum of 2+2", '
+            '"reasoning": "2+2 equals 4 which is B", "answer": "B"}'
+        )
+        ans, readable, summary, reasoning = parse_mcq_response(good)
+        self.assertEqual(ans, "B")
+        self.assertTrue(readable)
+        self.assertEqual(summary, "Sum of 2+2")
+        self.assertIn("equals 4", reasoning)
+
+        # Even if model put a letter in answer, readable=false must force '?'
+        blurry = (
+            '{"readable": false, "question_summary": "", '
+            '"reasoning": "Top question line is too blurry", "answer": "A"}'
+        )
+        ans2, readable2, _, reasoning2 = parse_mcq_response(blurry)
+        self.assertEqual(ans2, "?")
+        self.assertFalse(readable2)
+        self.assertIn("blurry", reasoning2)
 
 
 class TestGeminiMCQAdapter(unittest.TestCase):
@@ -129,6 +154,33 @@ class TestGeminiMCQAdapter(unittest.TestCase):
 
         with self.assertRaises(LLMAllKeysExhaustedError):
             asyncio.run(adapter.solve_mcq(b"img", "image/jpeg"))
+
+    def test_quality_toggle_selects_strong_model_on_same_pool(self):
+        seen_models: list[str] = []
+
+        def factory(api_key: str):
+            async def handler(*, model, contents, config):
+                seen_models.append(model)
+                return SimpleNamespace(
+                    text='{"readable": true, "question_summary": "Q", "reasoning": "R", "answer": "C"}'
+                )
+
+            return FakeGenAIClient(handler)
+
+        pool = APIKeyPool(["k1", "k2"])
+        adapter = GeminiMCQAdapter(
+            pool,
+            model_name="gemini-3.5-flash-lite",
+            strong_model_name="gemini-3.8-flash",
+            client_factory=factory,
+            payload_builder=stub_payload_builder,
+        )
+
+        r1 = asyncio.run(adapter.solve_mcq(b"img", "image/jpeg", quality="fast"))
+        r2 = asyncio.run(adapter.solve_mcq(b"img", "image/jpeg", quality="strong"))
+        self.assertEqual(seen_models, ["gemini-3.5-flash-lite", "gemini-3.8-flash"])
+        self.assertEqual((r1.key_slot, r2.key_slot), (1, 2))
+        self.assertEqual(r2.model, "gemini-3.8-flash")
 
 
 if __name__ == "__main__":

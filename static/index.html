@@ -17,7 +17,7 @@
     <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
     <link rel="apple-touch-icon" href="/static/icon.svg" />
     <title>MCQ Snap</title>
-    <link rel="stylesheet" href="/static/styles.css" />
+    <link rel="stylesheet" href="/static/styles.css?v=2" />
   </head>
   <body>
     <!-- PASSCODE LOCK SCREEN -->
@@ -59,8 +59,19 @@
       <div id="dimLayer" class="dim-layer"></div>
       <div id="shutterFlash" class="shutter-flash"></div>
 
-      <!-- Subtle corner framing guides -->
-      <div class="frame-guides" aria-hidden="true">
+      <!-- Subtle passive outline of saved 4-corner screen calibration -->
+      <svg
+        id="savedFrameSvg"
+        class="saved-frame-svg hidden"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <polygon id="savedFramePoly" points="" />
+      </svg>
+
+      <!-- Subtle corner framing guides (shown when no custom warp frame is active) -->
+      <div id="frameGuides" class="frame-guides" aria-hidden="true">
         <span class="corner tl"></span>
         <span class="corner tr"></span>
         <span class="corner bl"></span>
@@ -75,6 +86,30 @@
         </div>
 
         <div class="top-controls">
+          <button
+            type="button"
+            class="ctrl-btn"
+            id="frameBtn"
+            title="Calibrate 4 screen corners for perspective dewarp"
+          >
+            Frame
+          </button>
+          <button
+            type="button"
+            class="ctrl-btn hidden"
+            id="peekBtn"
+            title="Inspect the exact dewarped image sent to Gemini"
+          >
+            Peek
+          </button>
+          <button
+            type="button"
+            class="ctrl-btn"
+            id="qualityBtn"
+            title="Toggle fast (Lite) vs stronger (Flash) vision model"
+          >
+            Lite
+          </button>
           <button
             type="button"
             class="ctrl-btn"
@@ -118,6 +153,86 @@
         </div>
       </header>
 
+      <!-- INTERACTIVE 4-CORNER SCREEN CALIBRATION OVERLAY -->
+      <section
+        id="warpOverlay"
+        class="warp-overlay hidden"
+        data-no-capture="true"
+        aria-label="Drag the 4 pins onto the corners of your laptop screen"
+      >
+        <div class="warp-banner">
+          Drag TL / TR / BR / BL onto the 4 corners of your laptop screen
+        </div>
+
+        <svg
+          id="warpSvg"
+          class="warp-svg"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <polygon id="warpPoly" points="" />
+        </svg>
+
+        <div class="warp-handle" data-corner="0" id="handle0">
+          <span class="handle-ring"><span class="handle-dot"></span></span>
+          <span class="handle-label">TL</span>
+        </div>
+        <div class="warp-handle" data-corner="1" id="handle1">
+          <span class="handle-ring"><span class="handle-dot"></span></span>
+          <span class="handle-label">TR</span>
+        </div>
+        <div class="warp-handle" data-corner="2" id="handle2">
+          <span class="handle-ring"><span class="handle-dot"></span></span>
+          <span class="handle-label">BR</span>
+        </div>
+        <div class="warp-handle" data-corner="3" id="handle3">
+          <span class="handle-ring"><span class="handle-dot"></span></span>
+          <span class="handle-label">BL</span>
+        </div>
+
+        <div class="warp-actions">
+          <button type="button" id="warpCancelBtn" class="warp-btn">
+            Cancel
+          </button>
+          <button type="button" id="warpClearBtn" class="warp-btn danger">
+            Clear Frame
+          </button>
+          <button type="button" id="warpResetBtn" class="warp-btn">
+            Reset
+          </button>
+          <button type="button" id="warpSaveBtn" class="warp-btn primary">
+            Save Frame
+          </button>
+        </div>
+      </section>
+
+      <!-- PEEK MODAL: INSPECT EXACT PROCESSED / DEWARPED IMAGE -->
+      <section
+        id="peekModal"
+        class="peek-modal hidden"
+        data-no-capture="true"
+        aria-label="Inspect image sent to AI"
+      >
+        <div class="peek-sheet">
+          <div class="peek-header">
+            <span id="peekTitle" class="peek-title">Last Sent Image</span>
+            <div class="peek-header-actions">
+              <button type="button" id="peekAdjustBtn" class="warp-btn">
+                Adjust Frame
+              </button>
+              <button type="button" id="peekCloseBtn" class="warp-btn primary">
+                Done
+              </button>
+            </div>
+          </div>
+          <div class="peek-img-wrap">
+            <img id="peekImg" alt="Last dewarped image sent to Gemini" />
+            <div id="peekError" class="peek-error hidden"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- Camera unavailable fallback -->
       <section
         id="cameraFallback"
@@ -142,11 +257,11 @@
       <section id="loadingOverlay" class="loading-overlay hidden">
         <div class="loading-card">
           <div class="spinner" aria-hidden="true"></div>
-          <div class="loading-label">Solving…</div>
+          <div id="loadingLabel" class="loading-label">Solving…</div>
         </div>
       </section>
 
-      <!-- HUGE Answer Overlay (tap anywhere outside × to capture next) -->
+      <!-- HUGE Answer Overlay (tap anywhere outside ×/Check to capture next) -->
       <section
         id="answerOverlay"
         class="answer-overlay hidden"
@@ -163,13 +278,36 @@
             ×
           </button>
           <div id="answerValue" class="answer-value">A</div>
-          <div id="answerMeta" class="answer-meta">Tap anywhere for next</div>
+          <button
+            type="button"
+            id="answerMetaBtn"
+            class="answer-meta-btn"
+            data-no-capture="true"
+          >
+            <span id="answerMeta">Tap anywhere for next</span>
+          </button>
+          <div
+            id="reasonDrawer"
+            class="reason-drawer hidden"
+            data-no-capture="true"
+          >
+            <div id="reasonSummary" class="reason-summary"></div>
+            <div id="reasonBody" class="reason-body"></div>
+            <div class="reason-actions">
+              <button type="button" id="reasonPeekBtn" class="mini-link">
+                Peek sent image
+              </button>
+              <button type="button" id="reasonFrameBtn" class="mini-link">
+                Adjust frame
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 
       <!-- Bottom idle hint -->
       <footer id="bottomHint" class="bottom-hint">
-        Tap anywhere to capture
+        Tap anywhere to capture · Use Frame for desk angle
       </footer>
 
       <!-- Hidden native iOS camera input (fallback / HDR mode) -->
@@ -182,6 +320,6 @@
       />
     </main>
 
-    <script src="/static/app.js"></script>
+    <script src="/static/app.js?v=2"></script>
   </body>
 </html>

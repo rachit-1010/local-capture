@@ -25,36 +25,41 @@ def _strip_code_fences(text: str) -> str:
     return cleaned.strip()
 
 
-def _extract_answer_field(raw_text: str) -> str:
-    """Extract the answer string from JSON output, with tolerant fallbacks."""
+def _parse_json_object(raw_text: str) -> dict[str, Any] | None:
     cleaned = _strip_code_fences(raw_text)
     if not cleaned:
-        return "?"
+        return None
 
-    for candidate in (cleaned,):
-        try:
-            parsed = json.loads(candidate)
-            if isinstance(parsed, dict) and "answer" in parsed:
-                val = parsed["answer"]
-                if isinstance(val, list):
-                    return ",".join(str(item).strip() for item in val if str(item).strip())
-                return str(val).strip()
-        except json.JSONDecodeError:
-            pass
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
 
     match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
     if match:
         try:
             parsed = json.loads(match.group(0))
-            if isinstance(parsed, dict) and "answer" in parsed:
-                val = parsed["answer"]
-                if isinstance(val, list):
-                    return ",".join(str(item).strip() for item in val if str(item).strip())
-                return str(val).strip()
+            if isinstance(parsed, dict):
+                return parsed
         except json.JSONDecodeError:
             pass
 
-    return cleaned
+    return None
+
+
+def _extract_answer_field(raw_text: str) -> str:
+    """Extract the answer string from JSON output, with tolerant fallbacks."""
+    parsed = _parse_json_object(raw_text)
+    if parsed is not None and "answer" in parsed:
+        val = parsed["answer"]
+        if isinstance(val, list):
+            return ",".join(str(item).strip() for item in val if str(item).strip())
+        return str(val).strip()
+
+    cleaned = _strip_code_fences(raw_text)
+    return cleaned or "?"
 
 
 def normalize_mcq_answer(raw_text: str) -> str:
@@ -82,11 +87,9 @@ def normalize_mcq_answer(raw_text: str) -> str:
     tokens: list[str] = []
 
     for part in raw_parts:
-        # Remove wrapping parentheses/brackets/quotes and trailing punctuation like "A)" or "2."
         part = re.sub(r"^(?:option|choice)\s+", "", part, flags=re.IGNORECASE)
         part = part.strip(" ()[]\"'`.,:;-")
 
-        # Handle space-separated labels like "A B" or "1 3"
         subparts = part.split()
         if len(subparts) > 1 and all(
             re.fullmatch(r"[A-Za-z]|\d{1,2}", sub.strip("().")) for sub in subparts
@@ -97,7 +100,6 @@ def normalize_mcq_answer(raw_text: str) -> str:
                     tokens.append(tok)
             continue
 
-        # Direct single letter (A-Z) or small option number (1-20)
         if re.fullmatch(r"[A-Za-z]", part):
             tok = part.upper()
             if tok not in tokens:
@@ -106,7 +108,6 @@ def normalize_mcq_answer(raw_text: str) -> str:
             if part not in tokens:
                 tokens.append(part)
         else:
-            # Try grabbing leading label like "A) Some text" or "2. Some text"
             lead = re.match(r"^([A-Za-z]|\d{1,2})\s*[\)\.\:\-]\s+", part)
             if lead:
                 tok = lead.group(1).upper()
@@ -116,13 +117,39 @@ def normalize_mcq_answer(raw_text: str) -> str:
     if not tokens:
         return "?"
 
-    # Keep consistent ordering: numeric sort if all digits, alphabetical if all letters
     if all(tok.isdigit() for tok in tokens):
         tokens.sort(key=int)
     elif all(tok.isalpha() for tok in tokens):
         tokens.sort()
 
     return ",".join(tokens)
+
+
+def parse_mcq_response(raw_text: str) -> tuple[str, bool, str, str]:
+    """
+    Parse structured Gemini output into (answer, readable, question_summary, reasoning).
+    Enforces answer == '?' whenever the model explicitly flags readable=false.
+    """
+    parsed = _parse_json_object(raw_text)
+    if parsed is not None:
+        raw_readable = parsed.get("readable", True)
+        if isinstance(raw_readable, bool):
+            readable = raw_readable
+        elif isinstance(raw_readable, str):
+            readable = raw_readable.strip().lower() not in ("false", "0", "no")
+        else:
+            readable = bool(raw_readable)
+
+        summary = str(parsed.get("question_summary") or "").strip()
+        reasoning = str(parsed.get("reasoning") or "").strip()
+        if not readable:
+            return "?", False, summary, reasoning
+
+        answer = normalize_mcq_answer(raw_text)
+        return answer, answer != "?", summary, reasoning
+
+    answer = normalize_mcq_answer(raw_text)
+    return answer, answer != "?", "", ""
 
 
 def _classify_gemini_error(exc: Exception) -> tuple[str, int | None]:
@@ -132,9 +159,20 @@ def _classify_gemini_error(exc: Exception) -> tuple[str, int | None]:
         code = getattr(exc, "status_code", None)
     message = str(exc).lower()
 
-    if code == 429 or "429" in message or "resource_exhausted" in message or "quota" in message or "rate limit" in message:
+    if (
+        code == 429
+        or "429" in message
+        or "resource_exhausted" in message
+        or "quota" in message
+        or "rate limit" in message
+    ):
         return "rate_limit", code if isinstance(code, int) else 429
-    if code in (401, 403) or "api_key_invalid" in message or "api key not valid" in message or "permission_denied" in message:
+    if (
+        code in (401, 403)
+        or "api_key_invalid" in message
+        or "api key not valid" in message
+        or "permission_denied" in message
+    ):
         return "auth", code if isinstance(code, int) else 403
     return "transient", code if isinstance(code, int) else None
 
@@ -158,13 +196,15 @@ class GeminiMCQAdapter(LLMAdapter):
         key_pool: APIKeyPool,
         *,
         model_name: str = "gemini-3.5-flash-lite",
-        max_output_tokens: int = 512,
-        timeout_seconds: float = 30.0,
+        strong_model_name: str = "gemini-3.8-flash",
+        max_output_tokens: int = 768,
+        timeout_seconds: float = 35.0,
         client_factory: Callable[[str], Any] | None = None,
         payload_builder: Callable[[bytes, str], tuple[list[Any], Any]] | None = None,
     ) -> None:
         self.key_pool = key_pool
         self.model_name = model_name
+        self.strong_model_name = strong_model_name or model_name
         self.max_output_tokens = max_output_tokens
         self.timeout_seconds = timeout_seconds
         self._client_factory = client_factory or _default_client_factory
@@ -178,7 +218,14 @@ class GeminiMCQAdapter(LLMAdapter):
             self._clients[slot_index] = client
         return client
 
-    def _build_request_payload(self, image_bytes: bytes, mime_type: str) -> tuple[list[Any], Any]:
+    def _select_model(self, quality: str) -> str:
+        if (quality or "").strip().lower() == "strong":
+            return self.strong_model_name
+        return self.model_name
+
+    def _build_request_payload(
+        self, image_bytes: bytes, mime_type: str
+    ) -> tuple[list[Any], Any]:
         from google.genai import types
 
         contents = [
@@ -193,7 +240,14 @@ class GeminiMCQAdapter(LLMAdapter):
         )
         return contents, config
 
-    async def solve_mcq(self, image_bytes: bytes, mime_type: str) -> MCQResult:
+    async def solve_mcq(
+        self,
+        image_bytes: bytes,
+        mime_type: str,
+        *,
+        quality: str = "fast",
+    ) -> MCQResult:
+        target_model = self._select_model(quality)
         attempt_slots = self.key_pool.get_attempt_order()
         errors: list[str] = []
         contents, config = self._payload_builder(image_bytes, mime_type)
@@ -205,7 +259,7 @@ class GeminiMCQAdapter(LLMAdapter):
                 client = self._get_client(slot.index, slot.api_key)
                 response = await asyncio.wait_for(
                     client.aio.models.generate_content(
-                        model=self.model_name,
+                        model=target_model,
                         contents=contents,
                         config=config,
                     ),
@@ -213,22 +267,26 @@ class GeminiMCQAdapter(LLMAdapter):
                 )
                 latency_ms = int(round((time.perf_counter() - started) * 1000))
                 raw_text = (getattr(response, "text", None) or "").strip()
-                answer = normalize_mcq_answer(raw_text)
+                answer, readable, summary, reasoning = parse_mcq_response(raw_text)
 
                 self.key_pool.record_success(slot.index)
                 logger.info(
-                    "MCQ solved via %s (slot #%d) -> %s in %dms",
-                    self.model_name,
+                    "MCQ solved via %s (slot #%d, readable=%s) -> %s in %dms",
+                    target_model,
                     slot.index,
+                    readable,
                     answer,
                     latency_ms,
                 )
                 return MCQResult(
                     answer=answer,
-                    model=self.model_name,
+                    model=target_model,
                     provider=self.provider_name,
                     key_slot=slot.index,
                     latency_ms=latency_ms,
+                    readable=readable,
+                    question_summary=summary,
+                    reasoning=reasoning,
                     raw_text=raw_text,
                 )
 
@@ -246,7 +304,7 @@ class GeminiMCQAdapter(LLMAdapter):
                     self.key_pool.record_transient_error(slot.index, str(exc))
 
         raise LLMAllKeysExhaustedError(
-            f"All {len(attempt_slots)} API key(s) failed for {self.model_name}: "
+            f"All {len(attempt_slots)} API key(s) failed for {target_model}: "
             + " | ".join(errors)
         )
 
@@ -254,5 +312,6 @@ class GeminiMCQAdapter(LLMAdapter):
         return {
             "provider": self.provider_name,
             "model": self.model_name,
+            "strong_model": self.strong_model_name,
             **self.key_pool.stats(),
         }

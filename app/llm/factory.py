@@ -25,6 +25,7 @@ def create_llm_adapter(settings: Settings) -> LLMAdapter:
         return GeminiMCQAdapter(
             pool,
             model_name=settings.gemini_model,
+            strong_model_name=settings.gemini_strong_model,
             max_output_tokens=settings.max_output_tokens,
             timeout_seconds=settings.llm_timeout_seconds,
         )

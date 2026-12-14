@@ -4,13 +4,19 @@ import logging
 import secrets
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.config import STATIC_DIR, Settings
-from app.image_utils import ImageValidationError, process_uploaded_image
+from app.image_utils import (
+    GeometryValidationError,
+    ImageValidationError,
+    ProcessedImage,
+    parse_corners_json,
+    process_uploaded_image,
+)
 from app.llm import LLMAdapter, LLMAllKeysExhaustedError, LLMError, create_llm_adapter
 
 logging.basicConfig(
@@ -40,6 +46,7 @@ def create_app(
     )
     app.state.settings = cfg
     app.state.llm_adapter = llm_adapter
+    app.state.last_image: ProcessedImage | None = None
 
     if cfg.cors_origins:
         app.add_middleware(
@@ -58,6 +65,8 @@ def create_app(
         response.headers.setdefault("Permissions-Policy", "camera=(self)")
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        elif request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     def verify_access_token(
@@ -80,6 +89,7 @@ def create_app(
             "status": "ok",
             "provider": info.get("provider"),
             "model": info.get("model"),
+            "strong_model": info.get("strong_model"),
             "keys_configured": info.get("keys_configured"),
             "keys_healthy": info.get("keys_healthy"),
         }
@@ -91,6 +101,7 @@ def create_app(
             "authenticated": True,
             "provider": info.get("provider"),
             "model": info.get("model"),
+            "strong_model": info.get("strong_model"),
             "keys_configured": info.get("keys_configured"),
             "keys_healthy": info.get("keys_healthy"),
         }
@@ -99,8 +110,29 @@ def create_app(
     async def api_status() -> dict[str, Any]:
         return llm_adapter.health_info()
 
+    @app.get("/api/last-image", dependencies=[Depends(verify_access_token)])
+    async def get_last_image() -> Response:
+        """Return the exact processed/dewarped JPEG most recently sent to the LLM."""
+        last: ProcessedImage | None = app.state.last_image
+        if last is None:
+            raise HTTPException(status_code=404, detail="No capture available yet.")
+        return Response(
+            content=last.data,
+            media_type=last.mime_type,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Image-Width": str(last.width),
+                "X-Image-Height": str(last.height),
+                "X-Image-Dewarped": "1" if last.dewarped else "0",
+            },
+        )
+
     @app.post("/api/capture", dependencies=[Depends(verify_access_token)])
-    async def capture_and_solve(file: UploadFile = File(...)) -> JSONResponse:
+    async def capture_and_solve(
+        file: UploadFile = File(...),
+        corners: str | None = Form(default=None),
+        quality: str = Form(default="fast"),
+    ) -> JSONResponse:
         if file.content_type and not (
             file.content_type.startswith("image/")
             or file.content_type == "application/octet-stream"
@@ -110,6 +142,18 @@ def create_app(
                 detail="Invalid upload type. Please send an image file.",
             )
 
+        quality_mode = (quality or "fast").strip().lower()
+        if quality_mode not in ("fast", "strong"):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid quality mode. Use 'fast' or 'strong'.",
+            )
+
+        try:
+            parsed_corners = parse_corners_json(corners)
+        except GeometryValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
         raw_bytes = await file.read()
         try:
             processed = process_uploaded_image(
@@ -117,12 +161,19 @@ def create_app(
                 max_bytes=cfg.max_image_bytes,
                 max_dimension=cfg.max_image_dimension,
                 jpeg_quality=cfg.jpeg_quality,
+                corners=parsed_corners,
             )
         except ImageValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        app.state.last_image = processed
+
         try:
-            result = await llm_adapter.solve_mcq(processed.data, processed.mime_type)
+            result = await llm_adapter.solve_mcq(
+                processed.data,
+                processed.mime_type,
+                quality=quality_mode,
+            )
         except LLMAllKeysExhaustedError as exc:
             logger.error("All LLM keys exhausted: %s", exc)
             raise HTTPException(
@@ -136,10 +187,14 @@ def create_app(
         return JSONResponse(
             content={
                 "answer": result.answer,
+                "readable": result.readable,
+                "question_summary": result.question_summary,
+                "reasoning": result.reasoning,
                 "model": result.model,
                 "provider": result.provider,
                 "key_slot": result.key_slot,
                 "latency_ms": result.latency_ms,
+                "dewarped": processed.dewarped,
                 "image": {
                     "width": processed.width,
                     "height": processed.height,

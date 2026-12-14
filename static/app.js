@@ -2,11 +2,23 @@
   const STORAGE_TOKEN_KEY = "mcq_snap_access_token";
   const STORAGE_ZOOM_KEY = "mcq_snap_zoom";
   const STORAGE_DIM_KEY = "mcq_snap_dim";
+  const STORAGE_QUALITY_KEY = "mcq_snap_quality";
+  const STORAGE_CORNERS_PREFIX = "mcq_snap_corners_";
 
   const ZOOM_STEPS = [1, 1.5, 2, 2.5, 3];
-  const MAX_UPLOAD_DIMENSION = 1600;
-  const JPEG_QUALITY = 0.85;
-  const REQUEST_TIMEOUT_MS = 35000;
+  const MAX_FULL_DIMENSION = 1920;
+  const MAX_WARP_SOURCE_DIMENSION = 2400;
+  const FULL_JPEG_QUALITY = 0.88;
+  const WARP_JPEG_QUALITY = 0.92;
+  const REQUEST_TIMEOUT_MS = 40000;
+
+  // Default upward-angled laptop trapezoid (TL, TR, BR, BL in normalized 0..1 viewport coords)
+  const DEFAULT_CORNERS = [
+    [0.18, 0.14],
+    [0.82, 0.14],
+    [0.92, 0.84],
+    [0.08, 0.84],
+  ];
 
   // DOM Elements
   const lockView = document.getElementById("lockView");
@@ -21,12 +33,37 @@
   const shutterFlash = document.getElementById("shutterFlash");
   const statusDot = document.getElementById("statusDot");
   const statusText = document.getElementById("statusText");
+  const frameGuides = document.getElementById("frameGuides");
+  const savedFrameSvg = document.getElementById("savedFrameSvg");
+  const savedFramePoly = document.getElementById("savedFramePoly");
 
+  const frameBtn = document.getElementById("frameBtn");
+  const peekBtn = document.getElementById("peekBtn");
+  const qualityBtn = document.getElementById("qualityBtn");
   const zoomBtn = document.getElementById("zoomBtn");
   const lensBtn = document.getElementById("lensBtn");
   const dimBtn = document.getElementById("dimBtn");
   const nativeCamBtn = document.getElementById("nativeCamBtn");
   const lockBtn = document.getElementById("lockBtn");
+
+  // Calibration elements
+  const warpOverlay = document.getElementById("warpOverlay");
+  const warpPoly = document.getElementById("warpPoly");
+  const warpHandles = [0, 1, 2, 3].map((i) =>
+    document.getElementById("handle" + i)
+  );
+  const warpCancelBtn = document.getElementById("warpCancelBtn");
+  const warpClearBtn = document.getElementById("warpClearBtn");
+  const warpResetBtn = document.getElementById("warpResetBtn");
+  const warpSaveBtn = document.getElementById("warpSaveBtn");
+
+  // Peek modal elements
+  const peekModal = document.getElementById("peekModal");
+  const peekTitle = document.getElementById("peekTitle");
+  const peekImg = document.getElementById("peekImg");
+  const peekError = document.getElementById("peekError");
+  const peekAdjustBtn = document.getElementById("peekAdjustBtn");
+  const peekCloseBtn = document.getElementById("peekCloseBtn");
 
   const cameraFallback = document.getElementById("cameraFallback");
   const cameraFallbackMsg = document.getElementById("cameraFallbackMsg");
@@ -35,11 +72,18 @@
   const nativeFileInput = document.getElementById("nativeFileInput");
 
   const loadingOverlay = document.getElementById("loadingOverlay");
+  const loadingLabel = document.getElementById("loadingLabel");
   const answerOverlay = document.getElementById("answerOverlay");
   const answerCard = document.getElementById("answerCard");
   const answerValue = document.getElementById("answerValue");
+  const answerMetaBtn = document.getElementById("answerMetaBtn");
   const answerMeta = document.getElementById("answerMeta");
   const clearAnswerBtn = document.getElementById("clearAnswerBtn");
+  const reasonDrawer = document.getElementById("reasonDrawer");
+  const reasonSummary = document.getElementById("reasonSummary");
+  const reasonBody = document.getElementById("reasonBody");
+  const reasonPeekBtn = document.getElementById("reasonPeekBtn");
+  const reasonFrameBtn = document.getElementById("reasonFrameBtn");
   const bottomHint = document.getElementById("bottomHint");
 
   // State
@@ -52,12 +96,84 @@
   if (!ZOOM_STEPS.includes(zoomFactor)) zoomFactor = 1;
   let usingHardwareZoom = false;
   let dimmed = localStorage.getItem(STORAGE_DIM_KEY) === "1";
+  let qualityMode =
+    localStorage.getItem(STORAGE_QUALITY_KEY) === "strong" ? "strong" : "fast";
   let isCapturing = false;
+  let isCalibrating = false;
+  let hasCapturedOnce = false;
   let wakeLock = null;
+  let peekObjectUrl = null;
+  let draftCorners = cloneCorners(DEFAULT_CORNERS);
 
   // Reusable offscreen canvas for capture encoding
   const captureCanvas = document.createElement("canvas");
   const captureCtx = captureCanvas.getContext("2d", { alpha: false });
+
+  function cloneCorners(pts) {
+    return pts.map(([x, y]) => [x, y]);
+  }
+
+  function currentOrientationKey() {
+    return window.innerWidth >= window.innerHeight ? "landscape" : "portrait";
+  }
+
+  function loadSavedCorners() {
+    const raw = localStorage.getItem(
+      STORAGE_CORNERS_PREFIX + currentOrientationKey()
+    );
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (
+        Array.isArray(parsed) &&
+        parsed.length === 4 &&
+        parsed.every(
+          (p) =>
+            Array.isArray(p) &&
+            p.length === 2 &&
+            Number.isFinite(p[0]) &&
+            Number.isFinite(p[1])
+        )
+      ) {
+        return parsed;
+      }
+    } catch {
+      // ignore corrupted entry
+    }
+    return null;
+  }
+
+  function saveCorners(pts) {
+    const key = STORAGE_CORNERS_PREFIX + currentOrientationKey();
+    if (!pts) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, JSON.stringify(pts));
+    }
+    renderSavedFrameGuide();
+  }
+
+  function pointsToSvgString(pts) {
+    return pts
+      .map(([x, y]) => `${(x * 100).toFixed(2)},${(y * 100).toFixed(2)}`)
+      .join(" ");
+  }
+
+  function renderSavedFrameGuide() {
+    const saved = loadSavedCorners();
+    if (saved && !isCalibrating) {
+      savedFramePoly.setAttribute("points", pointsToSvgString(saved));
+      savedFrameSvg.classList.remove("hidden");
+      frameGuides.classList.add("hidden");
+      frameBtn.classList.add("active");
+      frameBtn.textContent = "Frame ✓";
+    } else {
+      savedFrameSvg.classList.add("hidden");
+      frameGuides.classList.toggle("hidden", isCalibrating);
+      frameBtn.classList.toggle("active", Boolean(saved));
+      frameBtn.textContent = saved ? "Frame ✓" : "Frame";
+    }
+  }
 
   function setStatus(state, text) {
     statusDot.className = "status-dot " + state;
@@ -68,6 +184,13 @@
     cameraView.classList.toggle("dimmed", dimmed);
     dimBtn.classList.toggle("active", dimmed);
     localStorage.setItem(STORAGE_DIM_KEY, dimmed ? "1" : "0");
+  }
+
+  function applyQualityState() {
+    const isStrong = qualityMode === "strong";
+    qualityBtn.textContent = isStrong ? "Flash" : "Lite";
+    qualityBtn.classList.toggle("strong", isStrong);
+    localStorage.setItem(STORAGE_QUALITY_KEY, qualityMode);
   }
 
   async function requestWakeLock() {
@@ -99,13 +222,13 @@
       headers: { "X-Access-Token": candidate },
       cache: "no-store",
     });
-    if (!res.ok) {
-      return null;
-    }
+    if (!res.ok) return null;
     return res.json();
   }
 
   function lockApp(message = "") {
+    closeCalibration();
+    closePeekModal();
     stopCamera();
     releaseWakeLock();
     accessToken = "";
@@ -136,7 +259,9 @@
       lockView.classList.add("hidden");
       cameraView.classList.remove("hidden");
       applyDimState();
+      applyQualityState();
       updateZoomButton();
+      renderSavedFrameGuide();
       await startCamera();
       requestWakeLock();
       return true;
@@ -177,7 +302,10 @@
             caps.zoom.max,
             Math.max(caps.zoom.min, zoomFactor)
           );
-          if (Math.abs(clamped - zoomFactor) < 0.05 || zoomFactor <= caps.zoom.max) {
+          if (
+            Math.abs(clamped - zoomFactor) < 0.05 ||
+            zoomFactor <= caps.zoom.max
+          ) {
             await videoTrack.applyConstraints({
               advanced: [{ zoom: clamped }],
             });
@@ -191,8 +319,21 @@
       }
     }
 
-    // Fallback digital zoom: visually scale preview and mirror the exact crop on canvas
     video.style.transform = zoomFactor > 1 ? `scale(${zoomFactor})` : "";
+  }
+
+  async function enableContinuousFocus() {
+    if (!videoTrack || typeof videoTrack.getCapabilities !== "function") return;
+    try {
+      const caps = videoTrack.getCapabilities();
+      if (caps && Array.isArray(caps.focusMode) && caps.focusMode.includes("continuous")) {
+        await videoTrack.applyConstraints({
+          advanced: [{ focusMode: "continuous" }],
+        });
+      }
+    } catch {
+      // Optional on iOS
+    }
   }
 
   async function discoverRearLenses() {
@@ -228,16 +369,17 @@
       return;
     }
 
+    // Request highest resolution sensor stream (up to 4K) so angled top text stays sharp
     const baseVideoConstraints = deviceId
       ? {
           deviceId: { exact: deviceId },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
+          width: { ideal: 3840 },
+          height: { ideal: 2160 },
         }
       : {
           facingMode: { ideal: "environment" },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
+          width: { ideal: 3840 },
+          height: { ideal: 2160 },
         };
 
     try {
@@ -256,8 +398,14 @@
         if (foundIdx >= 0) rearDeviceIdx = foundIdx;
       }
 
+      await enableContinuousFocus();
       await applyZoom();
-      setStatus("ready", "Ready");
+
+      const resTag =
+        video.videoWidth && video.videoHeight
+          ? `Ready (${video.videoWidth}×${video.videoHeight})`
+          : "Ready";
+      setStatus("ready", resTag);
     } catch (err) {
       const msg =
         err && err.name === "NotAllowedError"
@@ -271,6 +419,128 @@
     cameraFallbackMsg.textContent = msg;
     cameraFallback.classList.remove("hidden");
     setStatus("error", "Camera off");
+  }
+
+  // ---------------- 4-CORNER SCREEN CALIBRATION ----------------
+
+  function renderDraftCorners() {
+    warpPoly.setAttribute("points", pointsToSvgString(draftCorners));
+    draftCorners.forEach(([x, y], i) => {
+      const el = warpHandles[i];
+      el.style.left = `${(x * 100).toFixed(3)}%`;
+      el.style.top = `${(y * 100).toFixed(3)}%`;
+    });
+  }
+
+  function openCalibration() {
+    if (isCapturing) return;
+    closePeekModal();
+    hideAnswer();
+    isCalibrating = true;
+    cameraView.classList.add("calibrating");
+    const existing = loadSavedCorners();
+    draftCorners = existing
+      ? cloneCorners(existing)
+      : cloneCorners(DEFAULT_CORNERS);
+    renderDraftCorners();
+    renderSavedFrameGuide();
+    warpOverlay.classList.remove("hidden");
+  }
+
+  function closeCalibration() {
+    isCalibrating = false;
+    cameraView.classList.remove("calibrating");
+    warpOverlay.classList.add("hidden");
+    renderSavedFrameGuide();
+  }
+
+  function bindWarpHandleDrag(handleEl, index) {
+    let activePointerId = null;
+
+    handleEl.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      activePointerId = e.pointerId;
+      if (handleEl.setPointerCapture) {
+        handleEl.setPointerCapture(e.pointerId);
+      }
+    });
+
+    handleEl.addEventListener("pointermove", (e) => {
+      if (activePointerId !== e.pointerId) return;
+      e.preventDefault();
+      const rect = warpOverlay.getBoundingClientRect();
+      const nx = Math.min(0.99, Math.max(0.01, (e.clientX - rect.left) / rect.width));
+      const ny = Math.min(0.99, Math.max(0.01, (e.clientY - rect.top) / rect.height));
+      draftCorners[index] = [Number(nx.toFixed(4)), Number(ny.toFixed(4))];
+      renderDraftCorners();
+    });
+
+    const endDrag = (e) => {
+      if (activePointerId !== e.pointerId) return;
+      activePointerId = null;
+      if (handleEl.releasePointerCapture) {
+        try {
+          handleEl.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    handleEl.addEventListener("pointerup", endDrag);
+    handleEl.addEventListener("pointercancel", endDrag);
+  }
+
+  warpHandles.forEach((el, idx) => bindWarpHandleDrag(el, idx));
+
+  // ---------------- PEEK MODAL ----------------
+
+  function closePeekModal() {
+    peekModal.classList.add("hidden");
+    if (peekObjectUrl) {
+      URL.revokeObjectURL(peekObjectUrl);
+      peekObjectUrl = null;
+      peekImg.removeAttribute("src");
+    }
+  }
+
+  async function openPeekModal() {
+    if (!accessToken) return;
+    peekError.classList.add("hidden");
+    peekImg.classList.remove("hidden");
+    peekTitle.textContent = "Loading last sent image…";
+    peekModal.classList.remove("hidden");
+
+    try {
+      const res = await fetch("/api/last-image", {
+        method: "GET",
+        headers: { "X-Access-Token": accessToken },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        throw new Error(
+          res.status === 404
+            ? "Take a capture first to inspect the image sent to Gemini."
+            : `Could not load image (${res.status}).`
+        );
+      }
+      const w = res.headers.get("X-Image-Width") || "?";
+      const h = res.headers.get("X-Image-Height") || "?";
+      const dewarped = res.headers.get("X-Image-Dewarped") === "1";
+      const blob = await res.blob();
+      const kb = Math.round(blob.size / 1024);
+
+      if (peekObjectUrl) URL.revokeObjectURL(peekObjectUrl);
+      peekObjectUrl = URL.createObjectURL(blob);
+      peekImg.src = peekObjectUrl;
+      peekTitle.textContent = `${dewarped ? "Dewarped" : "Full"} · ${w}×${h} · ${kb} KB`;
+    } catch (err) {
+      peekImg.classList.add("hidden");
+      peekError.textContent = (err && err.message) || "Failed to load image.";
+      peekError.classList.remove("hidden");
+      peekTitle.textContent = "Last Sent Image";
+    }
   }
 
   // ---------------- CAPTURE & IMAGE ENCODING ----------------
@@ -290,7 +560,6 @@
     const videoAspect = vw / vh;
     const viewAspect = cw / ch;
 
-    // Match CSS object-fit: cover so what the user frames on screen is exactly what is sent
     let sx = 0;
     let sy = 0;
     let sw = vw;
@@ -304,7 +573,6 @@
       sy = (vh - sh) / 2;
     }
 
-    // Apply digital zoom crop if hardware zoom is not active
     if (!usingHardwareZoom && zoomFactor > 1) {
       const zoomedW = sw / zoomFactor;
       const zoomedH = sh / zoomFactor;
@@ -314,7 +582,7 @@
       sh = zoomedH;
     }
 
-    return { sx, sy, sw, sh };
+    return { sx, sy, sw, sh, vw, vh };
   }
 
   async function captureFrameFromVideo() {
@@ -322,7 +590,7 @@
       throw new Error("Camera feed is not ready yet.");
     }
 
-    const { sx, sy, sw, sh } = computeVisibleVideoCrop();
+    const { sx, sy, sw, sh, vw, vh } = computeVisibleVideoCrop();
 
     // Freeze exact framed view on screen while solving
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -343,23 +611,63 @@
     );
     freezeCanvas.classList.remove("hidden");
 
-    // Encode upload image capped at MAX_UPLOAD_DIMENSION for crisp text + fast upload
-    const scale = Math.min(1, MAX_UPLOAD_DIMENSION / Math.max(sw, sh));
-    const outW = Math.max(1, Math.round(sw * scale));
-    const outH = Math.max(1, Math.round(sh * scale));
+    const savedCorners = loadSavedCorners();
+    let cropX = sx;
+    let cropY = sy;
+    let cropW = sw;
+    let cropH = sh;
+    let relativeCorners = null;
+    let maxDim = MAX_FULL_DIMENSION;
+    let jpegQuality = FULL_JPEG_QUALITY;
+
+    if (savedCorners) {
+      // Map viewport corners into native sensor pixels and crop the tight bounding box
+      // so zero pixels are wasted on desk/keyboard before server perspective dewarp
+      const nativePts = savedCorners.map(([vx, vy]) => [
+        sx + vx * sw,
+        sy + vy * sh,
+      ]);
+      const xs = nativePts.map((p) => p[0]);
+      const ys = nativePts.map((p) => p[1]);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+
+      const padX = Math.max(4, (maxX - minX) * 0.015);
+      const padY = Math.max(4, (maxY - minY) * 0.015);
+
+      cropX = Math.max(0, Math.floor(minX - padX));
+      cropY = Math.max(0, Math.floor(minY - padY));
+      const right = Math.min(vw, Math.ceil(maxX + padX));
+      const bottom = Math.min(vh, Math.ceil(maxY + padY));
+      cropW = Math.max(16, right - cropX);
+      cropH = Math.max(16, bottom - cropY);
+
+      relativeCorners = nativePts.map(([px, py]) => [
+        Number(((px - cropX) / cropW).toFixed(5)),
+        Number(((py - cropY) / cropH).toFixed(5)),
+      ]);
+      maxDim = MAX_WARP_SOURCE_DIMENSION;
+      jpegQuality = WARP_JPEG_QUALITY;
+    }
+
+    const scale = Math.min(1, maxDim / Math.max(cropW, cropH));
+    const outW = Math.max(1, Math.round(cropW * scale));
+    const outH = Math.max(1, Math.round(cropH * scale));
 
     captureCanvas.width = outW;
     captureCanvas.height = outH;
-    captureCtx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
+    captureCtx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, outW, outH);
 
     const blob = await new Promise((resolve, reject) => {
       captureCanvas.toBlob(
         (b) => (b ? resolve(b) : reject(new Error("Failed to encode capture."))),
         "image/jpeg",
-        JPEG_QUALITY
+        jpegQuality
       );
     });
-    return blob;
+    return { blob, corners: relativeCorners };
   }
 
   async function compressNativeFile(file) {
@@ -368,7 +676,7 @@
       try {
         const scale = Math.min(
           1,
-          MAX_UPLOAD_DIMENSION / Math.max(bitmap.width, bitmap.height)
+          MAX_FULL_DIMENSION / Math.max(bitmap.width, bitmap.height)
         );
         const outW = Math.max(1, Math.round(bitmap.width * scale));
         const outH = Math.max(1, Math.round(bitmap.height * scale));
@@ -380,11 +688,10 @@
       }
 
       const blob = await new Promise((resolve) => {
-        captureCanvas.toBlob((b) => resolve(b), "image/jpeg", JPEG_QUALITY);
+        captureCanvas.toBlob((b) => resolve(b), "image/jpeg", FULL_JPEG_QUALITY);
       });
       return blob || file;
     } catch {
-      // Let server-side Pillow / pillow-heif handle formats iOS canvas couldn't decode
       return file;
     }
   }
@@ -393,10 +700,11 @@
 
   function hideAnswer() {
     answerOverlay.classList.add("hidden");
+    reasonDrawer.classList.add("hidden");
     freezeCanvas.classList.add("hidden");
   }
 
-  function showAnswer(text, meta, state = "ok") {
+  function showAnswer(text, meta, state = "ok", details = null) {
     answerCard.classList.remove("state-warn", "state-error");
     if (state === "warn") answerCard.classList.add("state-warn");
     if (state === "error") answerCard.classList.add("state-error");
@@ -415,15 +723,37 @@
 
     answerValue.textContent = text;
     answerMeta.textContent = meta;
+
+    reasonDrawer.classList.add("hidden");
+    if (details && (details.summary || details.reasoning)) {
+      reasonSummary.textContent = details.summary ? `Read: ${details.summary}` : "";
+      reasonBody.textContent = details.reasoning || "";
+      reasonSummary.classList.toggle("hidden", !details.summary);
+      reasonBody.classList.toggle("hidden", !details.reasoning);
+      answerMetaBtn.dataset.hasDetails = "1";
+    } else {
+      reasonSummary.textContent = "";
+      reasonBody.textContent = "";
+      answerMetaBtn.dataset.hasDetails = "0";
+    }
+
     answerOverlay.classList.remove("hidden");
     bottomHint.classList.add("hidden");
   }
 
   // ---------------- SOLVE REQUEST ----------------
 
-  async function sendImageToServer(imageBlob, filename = "capture.jpg") {
+  async function sendImageToServer(
+    imageBlob,
+    filename = "capture.jpg",
+    corners = null
+  ) {
     const formData = new FormData();
     formData.append("file", imageBlob, filename);
+    formData.append("quality", qualityMode);
+    if (corners) {
+      formData.append("corners", JSON.stringify(corners));
+    }
 
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -448,22 +778,29 @@
         throw new Error(data.detail || `Server error (${res.status})`);
       }
 
+      hasCapturedOnce = true;
+      peekBtn.classList.remove("hidden");
+
       const elapsedSec = ((performance.now() - started) / 1000).toFixed(1);
       const answer = String(data.answer || "?").trim() || "?";
       const slot = data.key_slot ? `key #${data.key_slot}` : "";
-      const meta = [
-        `${elapsedSec}s`,
-        slot,
-        "tap anywhere for next",
-      ]
+      const warpTag = data.dewarped ? "dewarped" : "";
+      const details = {
+        summary: data.question_summary || "",
+        reasoning: data.reasoning || "",
+      };
+      const checkHint =
+        details.summary || details.reasoning ? "Check ▾" : "tap for next";
+
+      const meta = [`${elapsedSec}s`, slot, warpTag, checkHint]
         .filter(Boolean)
         .join(" · ");
 
-      if (answer === "?") {
-        showAnswer("?", `Unclear shot · ${meta}`, "warn");
+      if (answer === "?" || data.readable === false) {
+        showAnswer("?", `Unclear · ${meta}`, "warn", details);
         setStatus("ready", `Unclear (${elapsedSec}s)`);
       } else {
-        showAnswer(answer, meta, "ok");
+        showAnswer(answer, meta, "ok", details);
         setStatus("ready", `${elapsedSec}s · ${slot || "OK"}`);
       }
     } catch (err) {
@@ -481,7 +818,7 @@
   }
 
   async function triggerLiveCapture() {
-    if (isCapturing || !accessToken) return;
+    if (isCapturing || isCalibrating || !accessToken) return;
     if (!mediaStream || !video.videoWidth) {
       nativeFileInput.click();
       return;
@@ -490,16 +827,24 @@
     isCapturing = true;
     flashShutter();
     answerOverlay.classList.add("hidden");
+    reasonDrawer.classList.add("hidden");
+    loadingLabel.textContent = loadSavedCorners()
+      ? "Dewarping & Solving…"
+      : "Solving…";
     loadingOverlay.classList.remove("hidden");
     setStatus("busy", "Solving…");
 
     try {
-      const blob = await captureFrameFromVideo();
-      await sendImageToServer(blob, "capture.jpg");
+      const { blob, corners } = await captureFrameFromVideo();
+      await sendImageToServer(blob, "capture.jpg", corners);
     } catch (err) {
       loadingOverlay.classList.add("hidden");
       freezeCanvas.classList.add("hidden");
-      showAnswer(err.message || "Capture error", "Tap anywhere to retry", "error");
+      showAnswer(
+        (err && err.message) || "Capture error",
+        "Tap anywhere to retry",
+        "error"
+      );
       setStatus("error", "Error");
     } finally {
       isCapturing = false;
@@ -511,13 +856,15 @@
 
     isCapturing = true;
     answerOverlay.classList.add("hidden");
+    reasonDrawer.classList.add("hidden");
+    loadingLabel.textContent = "Solving…";
     loadingOverlay.classList.remove("hidden");
     setStatus("busy", "Solving…");
 
     try {
       const compressed = await compressNativeFile(file);
       const name = compressed === file ? file.name || "photo.jpg" : "photo.jpg";
-      await sendImageToServer(compressed, name);
+      await sendImageToServer(compressed, name, null);
     } finally {
       isCapturing = false;
       nativeFileInput.value = "";
@@ -533,12 +880,58 @@
     await unlockApp(candidate, false);
   });
 
-  // Tap anywhere on camera view to capture (ignoring HUD controls)
+  // Tap anywhere on camera view to capture (ignoring HUD / overlays)
   cameraView.addEventListener("click", (e) => {
+    if (isCalibrating) return;
     if (e.target.closest("[data-no-capture='true']")) {
       return;
     }
     triggerLiveCapture();
+  });
+
+  frameBtn.addEventListener("click", () => {
+    if (isCalibrating) {
+      closeCalibration();
+    } else {
+      openCalibration();
+    }
+  });
+
+  warpCancelBtn.addEventListener("click", () => {
+    closeCalibration();
+  });
+
+  warpClearBtn.addEventListener("click", () => {
+    saveCorners(null);
+    closeCalibration();
+  });
+
+  warpResetBtn.addEventListener("click", () => {
+    draftCorners = cloneCorners(DEFAULT_CORNERS);
+    renderDraftCorners();
+  });
+
+  warpSaveBtn.addEventListener("click", () => {
+    saveCorners(draftCorners);
+    closeCalibration();
+  });
+
+  peekBtn.addEventListener("click", () => {
+    openPeekModal();
+  });
+
+  peekCloseBtn.addEventListener("click", () => {
+    closePeekModal();
+  });
+
+  peekAdjustBtn.addEventListener("click", () => {
+    closePeekModal();
+    openCalibration();
+  });
+
+  qualityBtn.addEventListener("click", () => {
+    qualityMode = qualityMode === "strong" ? "fast" : "strong";
+    applyQualityState();
   });
 
   zoomBtn.addEventListener("click", async () => {
@@ -579,13 +972,41 @@
     hideAnswer();
   });
 
+  answerMetaBtn.addEventListener("click", () => {
+    if (answerMetaBtn.dataset.hasDetails === "1") {
+      reasonDrawer.classList.toggle("hidden");
+    } else if (hasCapturedOnce) {
+      openPeekModal();
+    }
+  });
+
+  reasonPeekBtn.addEventListener("click", () => {
+    openPeekModal();
+  });
+
+  reasonFrameBtn.addEventListener("click", () => {
+    openCalibration();
+  });
+
   lockBtn.addEventListener("click", () => {
     lockApp();
   });
 
+  window.addEventListener("resize", () => {
+    if (!cameraView.classList.contains("hidden")) {
+      renderSavedFrameGuide();
+    }
+  });
+
   // Optional Bluetooth shutter / keyboard trigger (Space or Enter)
   window.addEventListener("keydown", (e) => {
-    if (cameraView.classList.contains("hidden")) return;
+    if (
+      cameraView.classList.contains("hidden") ||
+      isCalibrating ||
+      !peekModal.classList.contains("hidden")
+    ) {
+      return;
+    }
     if (e.code === "Space" || e.code === "Enter") {
       e.preventDefault();
       triggerLiveCapture();
@@ -613,7 +1034,6 @@
     const urlToken = (params.get("token") || "").trim();
 
     if (urlToken) {
-      // Strip ?token=... from address bar immediately
       const cleanUrl = window.location.pathname + window.location.hash;
       window.history.replaceState({}, document.title, cleanUrl);
       const ok = await unlockApp(urlToken, false);

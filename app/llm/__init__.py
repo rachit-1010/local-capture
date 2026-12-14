@@ -9,7 +9,7 @@ from .base import (
     MCQResult,
 )
 from .factory import create_llm_adapter
-from .gemini_adapter import GeminiMCQAdapter, normalize_mcq_answer
+from .gemini_adapter import GeminiMCQAdapter, normalize_mcq_answer, parse_mcq_response
 from .key_pool import APIKeyPool, KeySlot
 
 __all__ = [
@@ -24,4 +24,5 @@ __all__ = [
     "MCQResult",
     "create_llm_adapter",
     "normalize_mcq_answer",
+    "parse_mcq_response",
 ]

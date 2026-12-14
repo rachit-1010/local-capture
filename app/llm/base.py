@@ -28,6 +28,9 @@ class MCQResult:
     provider: str
     key_slot: int
     latency_ms: int
+    readable: bool = True
+    question_summary: str = ""
+    reasoning: str = ""
     raw_text: str = ""
 
 
@@ -37,7 +40,13 @@ class LLMAdapter(ABC):
     provider_name: str = "base"
 
     @abstractmethod
-    async def solve_mcq(self, image_bytes: bytes, mime_type: str) -> MCQResult:
+    async def solve_mcq(
+        self,
+        image_bytes: bytes,
+        mime_type: str,
+        *,
+        quality: str = "fast",
+    ) -> MCQResult:
         """Analyze an image containing an MCQ and return the normalized option label(s)."""
 
     @abstractmethod

@@ -60,15 +60,16 @@ def parse_api_keys(environ: dict[str, str] | None = None) -> list[str]:
 class Settings:
     llm_provider: str = "gemini"
     gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_strong_model: str = "gemini-3.8-flash"
     gemini_api_keys: tuple[str, ...] = field(default_factory=tuple)
     access_token: str = ""
     key_cooldown_seconds: float = 60.0
     auth_error_cooldown_seconds: float = 300.0
     max_image_bytes: int = 10 * 1024 * 1024  # 10 MB
     max_image_dimension: int = 1600
-    jpeg_quality: int = 88
-    max_output_tokens: int = 512
-    llm_timeout_seconds: float = 30.0
+    jpeg_quality: int = 90
+    max_output_tokens: int = 768
+    llm_timeout_seconds: float = 35.0
     cors_origins: tuple[str, ...] = field(default_factory=tuple)
 
     @classmethod
@@ -85,6 +86,9 @@ class Settings:
         return cls(
             llm_provider=os.environ.get("LLM_PROVIDER", "gemini").strip().lower(),
             gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
+            gemini_strong_model=os.environ.get(
+                "GEMINI_STRONG_MODEL", "gemini-3.8-flash"
+            ).strip(),
             gemini_api_keys=keys,
             access_token=os.environ.get("APP_ACCESS_TOKEN", "").strip(),
             key_cooldown_seconds=float(os.environ.get("KEY_COOLDOWN_SECONDS", "60")),
@@ -95,8 +99,8 @@ class Settings:
                 os.environ.get("MAX_IMAGE_BYTES", str(10 * 1024 * 1024))
             ),
             max_image_dimension=int(os.environ.get("MAX_IMAGE_DIMENSION", "1600")),
-            jpeg_quality=int(os.environ.get("JPEG_QUALITY", "88")),
-            max_output_tokens=int(os.environ.get("MAX_OUTPUT_TOKENS", "512")),
-            llm_timeout_seconds=float(os.environ.get("LLM_TIMEOUT_SECONDS", "30")),
+            jpeg_quality=int(os.environ.get("JPEG_QUALITY", "90")),
+            max_output_tokens=int(os.environ.get("MAX_OUTPUT_TOKENS", "768")),
+            llm_timeout_seconds=float(os.environ.get("LLM_TIMEOUT_SECONDS", "35")),
             cors_origins=cors_origins,
         )
