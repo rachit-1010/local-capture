@@ -24,12 +24,11 @@ if HAS_WEB_DEPS:
             image_bytes: bytes,
             mime_type: str,
             *,
-            quality: str = "fast",
             temperature: float = 0.0,
         ) -> MCQResult:
             return MCQResult(
                 answer="A,C",
-                model="gemini-3.8-flash" if quality == "strong" else "gemini-3.5-flash-lite",
+                model="gemini-3.5-flash-lite",
                 provider="fake",
                 key_slot=2,
                 latency_ms=145,
@@ -42,7 +41,6 @@ if HAS_WEB_DEPS:
             return {
                 "provider": "fake",
                 "model": "gemini-3.5-flash-lite",
-                "strong_model": "gemini-3.8-flash",
                 "keys_configured": 3,
                 "keys_healthy": 3,
             }
@@ -91,7 +89,6 @@ class TestAPI(unittest.TestCase):
             headers=headers,
             files={"file": ("shot.jpg", self._sample_jpeg(), "image/jpeg")},
             data={
-                "quality": "strong",
                 "corners": "[[0.1,0.1],[0.9,0.1],[0.95,0.9],[0.05,0.9]]",
             },
         )
@@ -101,7 +98,7 @@ class TestAPI(unittest.TestCase):
         self.assertTrue(body["converged"])
         self.assertEqual(body["consensus"]["winner_votes"], 3)
         self.assertEqual(body["consensus"]["total_votes"], 3)
-        self.assertEqual(body["model"], "gemini-3.8-flash")
+        self.assertEqual(body["model"], "gemini-3.5-flash-lite")
         self.assertTrue(body["dewarped"])
 
         last = self.client.get("/api/last-image", headers=headers)

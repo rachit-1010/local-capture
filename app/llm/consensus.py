@@ -136,7 +136,6 @@ class ConsensusSolver:
         image_bytes: bytes,
         mime_type: str,
         *,
-        quality: str,
         temperatures: tuple[float, ...],
         round_num: int,
     ) -> tuple[list[VoteRecord], list[Exception]]:
@@ -144,7 +143,6 @@ class ConsensusSolver:
             self.adapter.solve_mcq(
                 image_bytes,
                 mime_type,
-                quality=quality,
                 temperature=temp,
             )
             for temp in temperatures
@@ -244,8 +242,6 @@ class ConsensusSolver:
         self,
         image_bytes: bytes,
         mime_type: str,
-        *,
-        quality: str = "fast",
     ) -> ConsensusResult:
         started = time.perf_counter()
 
@@ -253,7 +249,6 @@ class ConsensusSolver:
         r1_records, r1_errors = await self._run_round(
             image_bytes,
             mime_type,
-            quality=quality,
             temperatures=self.round1_temps,
             round_num=1,
         )
@@ -281,7 +276,6 @@ class ConsensusSolver:
         r2_records, _ = await self._run_round(
             image_bytes,
             mime_type,
-            quality=quality,
             temperatures=self.round2_temps,
             round_num=2,
         )

@@ -196,7 +196,6 @@ class GeminiMCQAdapter(LLMAdapter):
         key_pool: APIKeyPool,
         *,
         model_name: str = "gemini-3.5-flash-lite",
-        strong_model_name: str = "gemini-3.8-flash",
         max_output_tokens: int = 768,
         timeout_seconds: float = 35.0,
         client_factory: Callable[[str], Any] | None = None,
@@ -204,7 +203,6 @@ class GeminiMCQAdapter(LLMAdapter):
     ) -> None:
         self.key_pool = key_pool
         self.model_name = model_name
-        self.strong_model_name = strong_model_name or model_name
         self.max_output_tokens = max_output_tokens
         self.timeout_seconds = timeout_seconds
         self._client_factory = client_factory or _default_client_factory
@@ -217,11 +215,6 @@ class GeminiMCQAdapter(LLMAdapter):
             client = self._client_factory(api_key)
             self._clients[slot_index] = client
         return client
-
-    def _select_model(self, quality: str) -> str:
-        if (quality or "").strip().lower() == "strong":
-            return self.strong_model_name
-        return self.model_name
 
     def _build_request_payload(
         self, image_bytes: bytes, mime_type: str, temperature: float = 0.0
@@ -245,10 +238,9 @@ class GeminiMCQAdapter(LLMAdapter):
         image_bytes: bytes,
         mime_type: str,
         *,
-        quality: str = "fast",
         temperature: float = 0.0,
     ) -> MCQResult:
-        target_model = self._select_model(quality)
+        target_model = self.model_name
         attempt_slots = self.key_pool.get_attempt_order()
         errors: list[str] = []
         contents, config = self._payload_builder(image_bytes, mime_type, temperature)
@@ -313,6 +305,5 @@ class GeminiMCQAdapter(LLMAdapter):
         return {
             "provider": self.provider_name,
             "model": self.model_name,
-            "strong_model": self.strong_model_name,
             **self.key_pool.stats(),
         }

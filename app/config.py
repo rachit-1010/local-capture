@@ -60,7 +60,6 @@ def parse_api_keys(environ: dict[str, str] | None = None) -> list[str]:
 class Settings:
     llm_provider: str = "gemini"
     gemini_model: str = "gemini-3.5-flash-lite"
-    gemini_strong_model: str = "gemini-3.8-flash"
     gemini_api_keys: tuple[str, ...] = field(default_factory=tuple)
     access_token: str = ""
     key_cooldown_seconds: float = 60.0
@@ -86,9 +85,6 @@ class Settings:
         return cls(
             llm_provider=os.environ.get("LLM_PROVIDER", "gemini").strip().lower(),
             gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
-            gemini_strong_model=os.environ.get(
-                "GEMINI_STRONG_MODEL", "gemini-3.8-flash"
-            ).strip(),
             gemini_api_keys=keys,
             access_token=os.environ.get("APP_ACCESS_TOKEN", "").strip(),
             key_cooldown_seconds=float(os.environ.get("KEY_COOLDOWN_SECONDS", "60")),

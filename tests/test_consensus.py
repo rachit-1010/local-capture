@@ -21,11 +21,10 @@ class ScriptedAdapter(LLMAdapter):
         image_bytes: bytes,
         mime_type: str,
         *,
-        quality: str = "fast",
         temperature: float = 0.0,
     ) -> MCQResult:
         idx = len(self.calls)
-        self.calls.append({"quality": quality, "temperature": temperature})
+        self.calls.append({"temperature": temperature})
         item = self._responses[idx]
         if isinstance(item, Exception):
             raise item

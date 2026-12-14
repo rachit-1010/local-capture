@@ -155,12 +155,12 @@ class TestGeminiMCQAdapter(unittest.TestCase):
         with self.assertRaises(LLMAllKeysExhaustedError):
             asyncio.run(adapter.solve_mcq(b"img", "image/jpeg"))
 
-    def test_quality_toggle_selects_strong_model_on_same_pool(self):
-        seen_models: list[str] = []
+    def test_passes_temperature_without_changing_model(self):
+        seen: list[tuple[str, float]] = []
 
         def factory(api_key: str):
             async def handler(*, model, contents, config):
-                seen_models.append(model)
+                seen.append((model, config["temperature"]))
                 return SimpleNamespace(
                     text='{"readable": true, "question_summary": "Q", "reasoning": "R", "answer": "C"}'
                 )
@@ -171,16 +171,18 @@ class TestGeminiMCQAdapter(unittest.TestCase):
         adapter = GeminiMCQAdapter(
             pool,
             model_name="gemini-3.5-flash-lite",
-            strong_model_name="gemini-3.8-flash",
             client_factory=factory,
             payload_builder=stub_payload_builder,
         )
 
-        r1 = asyncio.run(adapter.solve_mcq(b"img", "image/jpeg", quality="fast"))
-        r2 = asyncio.run(adapter.solve_mcq(b"img", "image/jpeg", quality="strong"))
-        self.assertEqual(seen_models, ["gemini-3.5-flash-lite", "gemini-3.8-flash"])
+        r1 = asyncio.run(adapter.solve_mcq(b"img", "image/jpeg", temperature=0.1))
+        r2 = asyncio.run(adapter.solve_mcq(b"img", "image/jpeg", temperature=0.8))
+        self.assertEqual(
+            seen,
+            [("gemini-3.5-flash-lite", 0.1), ("gemini-3.5-flash-lite", 0.8)],
+        )
         self.assertEqual((r1.key_slot, r2.key_slot), (1, 2))
-        self.assertEqual(r2.model, "gemini-3.8-flash")
+        self.assertEqual(r2.model, "gemini-3.5-flash-lite")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,6 @@
   const STORAGE_TOKEN_KEY = "mcq_snap_access_token";
   const STORAGE_ZOOM_KEY = "mcq_snap_zoom";
   const STORAGE_DIM_KEY = "mcq_snap_dim";
-  const STORAGE_QUALITY_KEY = "mcq_snap_quality";
   const STORAGE_CORNERS_PREFIX = "mcq_snap_corners_";
 
   const ZOOM_STEPS = [1, 1.5, 2, 2.5, 3];
@@ -39,7 +38,6 @@
 
   const frameBtn = document.getElementById("frameBtn");
   const peekBtn = document.getElementById("peekBtn");
-  const qualityBtn = document.getElementById("qualityBtn");
   const zoomBtn = document.getElementById("zoomBtn");
   const lensBtn = document.getElementById("lensBtn");
   const dimBtn = document.getElementById("dimBtn");
@@ -97,8 +95,6 @@
   if (!ZOOM_STEPS.includes(zoomFactor)) zoomFactor = 1;
   let usingHardwareZoom = false;
   let dimmed = localStorage.getItem(STORAGE_DIM_KEY) === "1";
-  let qualityMode =
-    localStorage.getItem(STORAGE_QUALITY_KEY) === "strong" ? "strong" : "fast";
   let isCapturing = false;
   let isCalibrating = false;
   let hasCapturedOnce = false;
@@ -187,13 +183,6 @@
     localStorage.setItem(STORAGE_DIM_KEY, dimmed ? "1" : "0");
   }
 
-  function applyQualityState() {
-    const isStrong = qualityMode === "strong";
-    qualityBtn.textContent = isStrong ? "Flash" : "Lite";
-    qualityBtn.classList.toggle("strong", isStrong);
-    localStorage.setItem(STORAGE_QUALITY_KEY, qualityMode);
-  }
-
   async function requestWakeLock() {
     if (!("wakeLock" in navigator) || document.visibilityState !== "visible") {
       return;
@@ -260,7 +249,6 @@
       lockView.classList.add("hidden");
       cameraView.classList.remove("hidden");
       applyDimState();
-      applyQualityState();
       updateZoomButton();
       renderSavedFrameGuide();
       await startCamera();
@@ -756,7 +744,6 @@
   ) {
     const formData = new FormData();
     formData.append("file", imageBlob, filename);
-    formData.append("quality", qualityMode);
     if (corners) {
       formData.append("corners", JSON.stringify(corners));
     }
@@ -957,11 +944,6 @@
   peekAdjustBtn.addEventListener("click", () => {
     closePeekModal();
     openCalibration();
-  });
-
-  qualityBtn.addEventListener("click", () => {
-    qualityMode = qualityMode === "strong" ? "fast" : "strong";
-    applyQualityState();
   });
 
   zoomBtn.addEventListener("click", async () => {

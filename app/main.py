@@ -97,7 +97,6 @@ def create_app(
             "status": "ok",
             "provider": info.get("provider"),
             "model": info.get("model"),
-            "strong_model": info.get("strong_model"),
             "keys_configured": info.get("keys_configured"),
             "keys_healthy": info.get("keys_healthy"),
         }
@@ -109,7 +108,6 @@ def create_app(
             "authenticated": True,
             "provider": info.get("provider"),
             "model": info.get("model"),
-            "strong_model": info.get("strong_model"),
             "keys_configured": info.get("keys_configured"),
             "keys_healthy": info.get("keys_healthy"),
         }
@@ -139,7 +137,6 @@ def create_app(
     async def capture_and_solve(
         file: UploadFile = File(...),
         corners: str | None = Form(default=None),
-        quality: str = Form(default="fast"),
     ) -> JSONResponse:
         if file.content_type and not (
             file.content_type.startswith("image/")
@@ -148,13 +145,6 @@ def create_app(
             raise HTTPException(
                 status_code=400,
                 detail="Invalid upload type. Please send an image file.",
-            )
-
-        quality_mode = (quality or "fast").strip().lower()
-        if quality_mode not in ("fast", "strong"):
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid quality mode. Use 'fast' or 'strong'.",
             )
 
         try:
@@ -180,7 +170,6 @@ def create_app(
             result = await consensus_solver.solve(
                 processed.data,
                 processed.mime_type,
-                quality=quality_mode,
             )
         except LLMAllKeysExhaustedError as exc:
             logger.error("All LLM keys exhausted: %s", exc)
