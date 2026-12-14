@@ -80,6 +80,7 @@
   const answerMeta = document.getElementById("answerMeta");
   const clearAnswerBtn = document.getElementById("clearAnswerBtn");
   const reasonDrawer = document.getElementById("reasonDrawer");
+  const reasonVotes = document.getElementById("reasonVotes");
   const reasonSummary = document.getElementById("reasonSummary");
   const reasonBody = document.getElementById("reasonBody");
   const reasonPeekBtn = document.getElementById("reasonPeekBtn");
@@ -725,13 +726,18 @@
     answerMeta.textContent = meta;
 
     reasonDrawer.classList.add("hidden");
-    if (details && (details.summary || details.reasoning)) {
+    const hasDetails =
+      details && (details.votesText || details.summary || details.reasoning);
+    if (hasDetails) {
+      reasonVotes.textContent = details.votesText || "";
       reasonSummary.textContent = details.summary ? `Read: ${details.summary}` : "";
       reasonBody.textContent = details.reasoning || "";
+      reasonVotes.classList.toggle("hidden", !details.votesText);
       reasonSummary.classList.toggle("hidden", !details.summary);
       reasonBody.classList.toggle("hidden", !details.reasoning);
       answerMetaBtn.dataset.hasDetails = "1";
     } else {
+      reasonVotes.textContent = "";
       reasonSummary.textContent = "";
       reasonBody.textContent = "";
       answerMetaBtn.dataset.hasDetails = "0";
@@ -783,25 +789,49 @@
 
       const elapsedSec = ((performance.now() - started) / 1000).toFixed(1);
       const answer = String(data.answer || "?").trim() || "?";
-      const slot = data.key_slot ? `key #${data.key_slot}` : "";
-      const warpTag = data.dewarped ? "dewarped" : "";
+      const cons = data.consensus || {};
+      const winVotes = Number(cons.winner_votes || 0);
+      const totalVotes = Number(cons.total_votes || 0);
+      const voteList = Array.isArray(cons.votes) ? cons.votes : [];
+      const reasonCode = String(cons.reason_code || "");
+
+      // Keep vote count tiny and scannable (e.g. "3/3", "2/3", "4/6", "tie", "0/6")
+      let voteTag = "";
+      if (totalVotes > 0) {
+        if (reasonCode === "round2_tie") {
+          voteTag = `tie/${totalVotes}`;
+        } else if (winVotes > 0) {
+          voteTag = `${winVotes}/${totalVotes}`;
+        } else {
+          voteTag = `0/${totalVotes}`;
+        }
+      }
+
+      let votesText = "";
+      if (voteList.length > 3) {
+        votesText = `R1: ${voteList.slice(0, 3).join(", ")}  ·  R2: ${voteList.slice(3).join(", ")}`;
+      } else if (voteList.length > 0) {
+        votesText = `Votes: ${voteList.join(", ")}`;
+      }
+
       const details = {
+        votesText,
         summary: data.question_summary || "",
         reasoning: data.reasoning || "",
       };
       const checkHint =
-        details.summary || details.reasoning ? "Check ▾" : "tap for next";
+        votesText || details.summary || details.reasoning ? "Check ▾" : "";
 
-      const meta = [`${elapsedSec}s`, slot, warpTag, checkHint]
+      const meta = [voteTag, `${elapsedSec}s`, checkHint]
         .filter(Boolean)
         .join(" · ");
 
-      if (answer === "?" || data.readable === false) {
-        showAnswer("?", `Unclear · ${meta}`, "warn", details);
-        setStatus("ready", `Unclear (${elapsedSec}s)`);
+      if (answer === "?" || data.converged === false) {
+        showAnswer("?", meta, "warn", details);
+        setStatus("ready", `${voteTag || "?"} · ${elapsedSec}s`);
       } else {
         showAnswer(answer, meta, "ok", details);
-        setStatus("ready", `${elapsedSec}s · ${slot || "OK"}`);
+        setStatus("ready", `${voteTag || "OK"} · ${elapsedSec}s`);
       }
     } catch (err) {
       const msg =
@@ -829,8 +859,8 @@
     answerOverlay.classList.add("hidden");
     reasonDrawer.classList.add("hidden");
     loadingLabel.textContent = loadSavedCorners()
-      ? "Dewarping & Solving…"
-      : "Solving…";
+      ? "Dewarping & voting…"
+      : "Checking consensus…";
     loadingOverlay.classList.remove("hidden");
     setStatus("busy", "Solving…");
 

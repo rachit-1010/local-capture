@@ -17,7 +17,13 @@ from app.image_utils import (
     parse_corners_json,
     process_uploaded_image,
 )
-from app.llm import LLMAdapter, LLMAllKeysExhaustedError, LLMError, create_llm_adapter
+from app.llm import (
+    ConsensusSolver,
+    LLMAdapter,
+    LLMAllKeysExhaustedError,
+    LLMError,
+    create_llm_adapter,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -37,6 +43,7 @@ def create_app(
         )
 
     llm_adapter = adapter or create_llm_adapter(cfg)
+    consensus_solver = ConsensusSolver(llm_adapter)
 
     app = FastAPI(
         title="Local Capture Aid — Phone MCQ",
@@ -46,6 +53,7 @@ def create_app(
     )
     app.state.settings = cfg
     app.state.llm_adapter = llm_adapter
+    app.state.consensus_solver = consensus_solver
     app.state.last_image: ProcessedImage | None = None
 
     if cfg.cors_origins:
@@ -169,7 +177,7 @@ def create_app(
         app.state.last_image = processed
 
         try:
-            result = await llm_adapter.solve_mcq(
+            result = await consensus_solver.solve(
                 processed.data,
                 processed.mime_type,
                 quality=quality_mode,
@@ -188,13 +196,21 @@ def create_app(
             content={
                 "answer": result.answer,
                 "readable": result.readable,
+                "converged": result.converged,
                 "question_summary": result.question_summary,
                 "reasoning": result.reasoning,
                 "model": result.model,
                 "provider": result.provider,
-                "key_slot": result.key_slot,
                 "latency_ms": result.latency_ms,
                 "dewarped": processed.dewarped,
+                "consensus": {
+                    "winner_votes": result.winner_votes,
+                    "total_votes": result.total_votes,
+                    "rounds": result.rounds,
+                    "votes": list(result.votes),
+                    "tally": result.tally,
+                    "reason_code": result.reason_code,
+                },
                 "image": {
                     "width": processed.width,
                     "height": processed.height,

@@ -20,7 +20,12 @@ if HAS_WEB_DEPS:
         provider_name = "fake"
 
         async def solve_mcq(
-            self, image_bytes: bytes, mime_type: str, *, quality: str = "fast"
+            self,
+            image_bytes: bytes,
+            mime_type: str,
+            *,
+            quality: str = "fast",
+            temperature: float = 0.0,
         ) -> MCQResult:
             return MCQResult(
                 answer="A,C",
@@ -93,7 +98,9 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertEqual(body["answer"], "A,C")
-        self.assertEqual(body["key_slot"], 2)
+        self.assertTrue(body["converged"])
+        self.assertEqual(body["consensus"]["winner_votes"], 3)
+        self.assertEqual(body["consensus"]["total_votes"], 3)
         self.assertEqual(body["model"], "gemini-3.8-flash")
         self.assertTrue(body["dewarped"])
 

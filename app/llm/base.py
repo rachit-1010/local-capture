@@ -46,6 +46,7 @@ class LLMAdapter(ABC):
         mime_type: str,
         *,
         quality: str = "fast",
+        temperature: float = 0.0,
     ) -> MCQResult:
         """Analyze an image containing an MCQ and return the normalized option label(s)."""
 

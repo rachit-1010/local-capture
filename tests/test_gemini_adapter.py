@@ -36,8 +36,8 @@ class FakeGenAIClient:
         self.aio = SimpleNamespace(models=FakeModelsAPI(handler))
 
 
-def stub_payload_builder(image_bytes: bytes, mime_type: str):
-    return [image_bytes, mime_type], {"temperature": 0.0}
+def stub_payload_builder(image_bytes: bytes, mime_type: str, temperature: float = 0.0):
+    return [image_bytes, mime_type], {"temperature": temperature}
 
 
 class TestAnswerNormalization(unittest.TestCase):

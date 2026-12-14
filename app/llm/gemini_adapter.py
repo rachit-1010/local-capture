@@ -200,7 +200,7 @@ class GeminiMCQAdapter(LLMAdapter):
         max_output_tokens: int = 768,
         timeout_seconds: float = 35.0,
         client_factory: Callable[[str], Any] | None = None,
-        payload_builder: Callable[[bytes, str], tuple[list[Any], Any]] | None = None,
+        payload_builder: Callable[[bytes, str, float], tuple[list[Any], Any]] | None = None,
     ) -> None:
         self.key_pool = key_pool
         self.model_name = model_name
@@ -224,7 +224,7 @@ class GeminiMCQAdapter(LLMAdapter):
         return self.model_name
 
     def _build_request_payload(
-        self, image_bytes: bytes, mime_type: str
+        self, image_bytes: bytes, mime_type: str, temperature: float = 0.0
     ) -> tuple[list[Any], Any]:
         from google.genai import types
 
@@ -234,7 +234,7 @@ class GeminiMCQAdapter(LLMAdapter):
         ]
         config = types.GenerateContentConfig(
             system_instruction=MCQ_SYSTEM_PROMPT,
-            temperature=0.0,
+            temperature=float(temperature),
             max_output_tokens=self.max_output_tokens,
             response_mime_type="application/json",
         )
@@ -246,11 +246,12 @@ class GeminiMCQAdapter(LLMAdapter):
         mime_type: str,
         *,
         quality: str = "fast",
+        temperature: float = 0.0,
     ) -> MCQResult:
         target_model = self._select_model(quality)
         attempt_slots = self.key_pool.get_attempt_order()
         errors: list[str] = []
-        contents, config = self._payload_builder(image_bytes, mime_type)
+        contents, config = self._payload_builder(image_bytes, mime_type, temperature)
 
         for slot in attempt_slots:
             self.key_pool.record_attempt(slot.index)
